@@ -1,4 +1,6 @@
 
+import hashlib
+import json
 from pathlib import Path
 
 from src.pdf_loader import load_pdfs
@@ -22,74 +24,76 @@ PDF_FOLDER = BASE_DIR / "pdfs"
 
 VECTOR_FOLDER = BASE_DIR / "vector_store"
 
+MANIFEST_FILE = VECTOR_FOLDER / "pdf_manifest.json"
+
+
+def get_pdf_hashes():
+    pdf_hashes = {}
+
+    for pdf in sorted(PDF_FOLDER.glob("*.pdf")):
+        content = pdf.read_bytes()
+        pdf_hashes[pdf.name] = hashlib.sha256(content).hexdigest()
+
+    return pdf_hashes
+
 
 def prepare_database(model):
+
+    VECTOR_FOLDER.mkdir(exist_ok=True)
+
+    current_hashes = get_pdf_hashes()
 
     index_file = VECTOR_FOLDER / "study.index"
     chunks_file = VECTOR_FOLDER / "chunks.json"
 
-    # Check whether vector database already exists
+    # Check whether PDFs have changed
+    if index_file.exists() and chunks_file.exists() and MANIFEST_FILE.exists():
 
-    if index_file.exists() and chunks_file.exists():
+        with open(MANIFEST_FILE, "r") as file:
+            old_hashes = json.load(file)
 
-        print("Loading existing vector database...")
+        if current_hashes == old_hashes:
+            print("PDFs unchanged. Loading existing index...")
+            return load_vector_store(VECTOR_FOLDER)
 
-        return load_vector_store(VECTOR_FOLDER)
+    if not current_hashes:
+        raise ValueError("No PDF files found.")
 
-    # Step 1: Read PDFs
-
-    print("\nReading PDF files...")
+    print("PDF changes detected. Building new index...")
 
     pages = load_pdfs(PDF_FOLDER)
-
-    print("Total pages:", len(pages))
-
-    # Step 2: Create chunks
-
-    print("\nCreating text chunks...")
-
     chunks = create_chunks(pages)
 
-    print("Total chunks:", len(chunks))
-
-    # Step 3: Generate FAISS index
-
-    print("\nGenerating embeddings and building FAISS index...")
+    if not chunks:
+        raise ValueError("No readable PDF text found.")
 
     index = build_vector_store(chunks, model)
 
-    # Step 4: Save database
-
     save_vector_store(index, chunks, VECTOR_FOLDER)
 
-    print("\nVector database saved successfully!")
+    with open(MANIFEST_FILE, "w") as file:
+        json.dump(current_hashes, file, indent=4)
+
+    print("New index created successfully!")
 
     return index, chunks
 
 
 def main():
 
-    print("=" * 50)
-
-    print("       LOCAL PDF STUDY ASSISTANT")
-
-    print("=" * 50)
-
-    # Load embedding model
-
-    print("\nLoading embedding model...")
+    print("LOCAL PDF STUDY ASSISTANT")
 
     model = load_embedding_model()
 
-    # Prepare vector database
-
-    index, chunks = prepare_database(model)
+    try:
+        index, chunks = prepare_database(model)
+    except (ValueError, OSError, RuntimeError) as error:
+        print("Error:", error)
+        return
 
     print("\nYour PDF Study Assistant is ready!")
 
     print("\nType 'exit' to quit.")
-
-    # User interaction loop
 
     while True:
 
@@ -108,15 +112,10 @@ def main():
         try:
 
             answer, sources = answer_question(
-                question,
-                index,
-                chunks,
-                model
+                question, index, chunks, model
             )
 
-            print("\nAssistant:")
-
-            print(answer)
+            print("\nAssistant:", answer)
 
             if sources:
 
@@ -125,8 +124,7 @@ def main():
                 for source in sources:
 
                     print(
-                        f"- {source['filename']} "
-                        f"| Page {source['page']}"
+                        f"- {source['filename']} | Page {source['page']}"
                     )
 
         except RuntimeError as error:

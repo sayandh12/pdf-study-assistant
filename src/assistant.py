@@ -8,68 +8,51 @@ OLLAMA_URL = "http://localhost:11434/api/chat"
 
 MODEL_NAME = "qwen2.5:3b"
 
-SIMILARITY_THRESHOLD = 0.35
+SIMILARITY_THRESHOLD = 0.25
 
 
 def answer_question(question, index, chunks, model):
 
-    # Retrieve relevant chunks
-
+    # Search for similar PDF chunks
     results = search_similar_chunks(
-        index,
-        chunks,
-        model,
-        question,
-        top_k=4
+        index, chunks, model, question, top_k=4
     )
 
-    # Check relevance
+    # Remove chunks below the similarity threshold
+    relevant_chunks = [
+        chunk for chunk in results
+        if chunk["score"] >= SIMILARITY_THRESHOLD
+    ]
 
-    if not results:
+    if not relevant_chunks:
         return "Not found in the notes.", []
 
-    if results[0]["score"] < SIMILARITY_THRESHOLD:
-        return "Not found in the notes.", []
-
-    # Prepare context
-
+    # Prepare context for Ollama
     context = ""
 
-    for i, result in enumerate(results, start=1):
-
+    for chunk in relevant_chunks:
         context += f"""
-        Source {i}:
-        Filename: {result['filename']}
-        Page: {result['page']}
-
-        Content:
-        {result['text']}
-
+        File: {chunk['filename']}
+        Page: {chunk['page']}
+        Text: {chunk['text']}
         """
 
-    # Prepare prompt
-
     prompt = f"""
-    You are a PDF study assistant.
+    Answer using only the following PDF notes.
 
-    Answer the question using ONLY the
-    information provided in the context.
+    Do not use outside knowledge.
+    Do not invent information.
+    If the answer is unavailable, reply:
+    Not found in the notes.
 
-    Rules:
-    1. Do not use outside knowledge.
-    2. Do not invent information.
-    3. If the answer is unavailable or insufficient,
-       reply exactly: Not found in the notes.
-    4. Give a clear and simple answer.
+    Mention the filename and page number supporting your answer.
 
-    Context:
+    Notes:
     {context}
 
     Question:
     {question}
     """
-
-    # Send request to Ollama
 
     try:
 
@@ -83,10 +66,7 @@ def answer_question(question, index, chunks, model):
                         "content": prompt
                     }
                 ],
-                "stream": False,
-                "options": {
-                    "temperature": 0.1
-                }
+                "stream": False
             },
             timeout=180
         )
@@ -96,38 +76,23 @@ def answer_question(question, index, chunks, model):
         answer = response.json()["message"]["content"].strip()
 
     except requests.RequestException as error:
-
-        raise RuntimeError(
-            f"Could not connect to Ollama: {error}"
-        ) from error
-
-    # Handle model not-found response
+        raise RuntimeError(f"Ollama error: {error}") from error
 
     if "not found in the notes" in answer.lower():
 
         return "Not found in the notes.", []
 
-    # Collect source pages
-
+    # Collect unique sources from relevant chunks
     sources = []
 
-    seen = set()
+    for chunk in relevant_chunks:
 
-    for result in results:
+        source = {
+            "filename": chunk["filename"],
+            "page": chunk["page"]
+        }
 
-        key = (
-            result["filename"],
-            result["page"]
-        )
-
-        if key not in seen:
-
-            seen.add(key)
-
-            sources.append({
-                "filename": result["filename"],
-                "page": result["page"],
-                "score": result["score"]
-            })
+        if source not in sources:
+            sources.append(source)
 
     return answer, sources

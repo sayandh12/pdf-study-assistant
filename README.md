@@ -27,8 +27,8 @@ A Python-based local PDF study assistant that allows users to ask questions abou
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/YOUR-USERNAME/local-pdf-study-assistant.git
-cd local-pdf-study-assistant
+git clone https://github.com/sayandh12/pdf-study-assistant.git
+cd pdf-study-assistant
 ```
 
 ### 2. Create a virtual environment
