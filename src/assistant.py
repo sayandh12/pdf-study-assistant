@@ -1,7 +1,7 @@
 
 import requests
 import re
-from src.vector_store import search_similar_chunks
+from src.hybrid_search import hybrid_search
 
 
 OLLAMA_URL = "http://localhost:11434/api/chat"
@@ -60,29 +60,21 @@ def check_evidence(question, chunk):
     )
 
 
-def answer_question(question, index, chunks, model):
+def answer_question(question, index, chunks, bm25, model):
 
-    # Search all chunks so relevant evidence isn't missed
-    results = search_similar_chunks(
-        index, chunks, model, question, top_k=len(chunks)
+    # Retrieve chunks using both FAISS and BM25
+    relevant_chunks = hybrid_search(
+        index=index,
+        chunks=chunks,
+        bm25=bm25,
+        model=model,
+        question=question,
+        top_k=MAX_CONTEXT_CHUNKS,
+        candidate_k=10
     )
-
-    # Keep only chunks containing relevant evidence
-    relevant_chunks = [
-        chunk for chunk in results
-        if check_evidence(question, chunk)
-    ]
 
     if not relevant_chunks:
         return "Not found in the notes.", []
-
-    # Use the best matching chunks first
-    relevant_chunks.sort(
-        key=lambda chunk: chunk["score"],
-        reverse=True
-    )
-
-    relevant_chunks = relevant_chunks[:MAX_CONTEXT_CHUNKS]
 
     # Prepare context with source identifiers
     context = ""
@@ -105,9 +97,10 @@ def answer_question(question, index, chunks, model):
     3. If the information is insufficient, reply:
        Not found in the notes.
     4. Keep the answer simple and clear.
-    5. Use source identifiers like [S1] when appropriate.
+    5. Do not generate source IDs.
+    6. Do not generate filenames or page numbers.
+    7. Answer only from the provided PDF content.
 
-    Mention the filename and page number supporting your answer.
 
     PDF CONTENT:
     {context}
@@ -142,23 +135,43 @@ def answer_question(question, index, chunks, model):
         raise RuntimeError(f"Ollama error: {error}") from error
 
     if "not found in the notes" in answer.lower():
-
         return "Not found in the notes.", []
 
-    # Display only sources belonging to relevant chunks
-    sources = []
-    seen = set()
+    # Select the most relevant source using answer-content overlap
+    answer_words = set(
+        re.findall(r"[a-z0-9]+", answer.lower())
+    )
+
+    stop_words = {
+        "the", "is", "a", "an", "and", "or", "to",
+        "of", "in", "for", "on", "with", "from",
+        "it", "that", "this", "are", "as", "by"
+    }
+
+    answer_words = answer_words - stop_words
+
+    best_chunk = None
+    best_score = 0
 
     for chunk in relevant_chunks:
+        chunk_words = set(
+            re.findall(r"[a-z0-9]+", chunk["text"].lower())
+        )
 
-        key = (chunk["filename"], chunk["page"])
+        matched_words = answer_words & chunk_words
+        score = len(matched_words)
 
-        if key not in seen:
-            seen.add(key)
+        if score > best_score:
+            best_score = score
+            best_chunk = chunk
 
-            sources.append({
-                "filename": chunk["filename"],
-                "page": chunk["page"]
-            })
+    if best_chunk is None:
+        return "Not found in the notes.", []
+
+    sources = [{
+        "filename": best_chunk["filename"],
+        "page": best_chunk["page"]
+    }]
 
     return answer, sources
+

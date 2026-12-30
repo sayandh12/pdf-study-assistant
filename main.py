@@ -14,6 +14,7 @@ from src.vector_store import (
 )
 
 from src.assistant import answer_question
+from src.hybrid_search import build_bm25_index
 
 
 # Project folders
@@ -81,7 +82,7 @@ def prepare_database(model):
 
 def main():
 
-    print("LOCAL PDF STUDY ASSISTANT")
+    print("PDF STUDY ASSISTANT")
 
     model = load_embedding_model()
 
@@ -90,6 +91,12 @@ def main():
     except (ValueError, OSError, RuntimeError) as error:
         print("Error:", error)
         return
+
+    # Build BM25 keyword index
+    print("Building BM25 keyword index...")
+    bm25 = build_bm25_index(chunks)
+
+    print("BM25 index created successfully!")
 
     print("\nYour PDF Study Assistant is ready!")
 
@@ -112,7 +119,7 @@ def main():
         try:
 
             answer, sources = answer_question(
-                question, index, chunks, model
+                question, index, chunks, bm25, model
             )
 
             print("\nAssistant:", answer)
